@@ -22,6 +22,7 @@ def gen_compose(compose: dict):
     bot_base = base.get('x-bot-base')
     services = base.get('services')
     networks = base.get('networks')
+    volumes = base.get('volumes')
 
     numbers = [x.phone_number for x in models.UserBotConfig.objects.filter(is_active=True)]
 
@@ -42,6 +43,8 @@ def gen_compose(compose: dict):
         'services': services,
         'networks': networks,
     }
+    if volumes:
+        generated['volumes'] = volumes
 
     with open(compose['gen'], 'w') as f:
         yaml.dump(generated, f, sort_keys=False)
