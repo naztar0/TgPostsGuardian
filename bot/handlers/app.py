@@ -17,7 +17,7 @@ from telethon.tl.types.messages import DialogFilters, Chats
 from telethon.tl.types.chatlists import ChatlistInvite
 from telethon.tl.functions.account import UpdateStatusRequest, SetAccountTTLRequest, SetAuthorizationTTLRequest
 from telethon.tl.functions.messages import GetDialogFiltersRequest, ImportChatInviteRequest, CheckChatInviteRequest, GetFullChatRequest
-from telethon.tl.functions.channels import EditAdminRequest, UpdateUsernameRequest, GetAdminedPublicChannelsRequest
+from telethon.tl.functions.channels import EditAdminRequest, UpdateUsernameRequest, GetAdminedPublicChannelsRequest, GetFullChannelRequest
 from telethon.tl.functions.chatlists import JoinChatlistInviteRequest, CheckChatlistInviteRequest, LeaveChatlistRequest
 from telethon.errors import (
     ChatAdminRequiredError,
@@ -25,6 +25,7 @@ from telethon.errors import (
     FloodWaitError,
     UsernameOccupiedError,
     FreshResetAuthorisationForbiddenError,
+    InviteRequestSentError,
 )
 
 from app.settings import API_ID, API_HASH, MAX_SLEEP_TIME
@@ -148,13 +149,34 @@ class App:
 
         logging.info(f'Session number {self.n} of {self.worker_sessions_count}')
 
+    async def join_userbots_chat(self, settings: models.Settings) -> types.Chat | types.Channel | None:
+        """Return the shared userbots chat, joining it first if this account is not a member yet."""
+        if not settings.userbots_chat_invite:
+            logging.warning('Userbots chat invite is not set in Settings')
+            return None
+
+        chat_invite_info = await self.client(CheckChatInviteRequest(settings.userbots_chat_invite))
+        if isinstance(chat_invite_info, ChatInviteAlready):
+            return chat_invite_info.chat
+
+        try:
+            updates: types.Updates = await self.client(ImportChatInviteRequest(settings.userbots_chat_invite))
+        except InviteRequestSentError:
+            logging.warning('Requested to join the userbots chat, waiting for an admin to approve')
+            return None
+        logging.info('Joined the userbots chat')
+        return updates.chats[0]
+
     async def update_entities(self):
         settings = await models.Settings.objects.aget()
 
         await self.client.get_dialogs()
 
-        chat_invite_info: ChatInviteAlready = await self.client(CheckChatInviteRequest(settings.userbots_chat_invite))
-        await self.client(GetFullChatRequest(chat_invite_info.chat.id))
+        chat = await self.join_userbots_chat(settings)
+        if isinstance(chat, types.Channel):
+            await self.client(GetFullChannelRequest(chat))
+        elif chat is not None:
+            await self.client(GetFullChatRequest(chat.id))
 
     async def refresh_admins(self):
         users = [session.userbot async for session in models.UserBotSession.objects
@@ -215,9 +237,11 @@ class App:
     async def join_channels(self):
         settings = await models.Settings.objects.aget()
 
-        chat_invite_info = await self.client(CheckChatInviteRequest(settings.userbots_chat_invite))
-        if not isinstance(chat_invite_info, ChatInviteAlready):
-            await self.client(ImportChatInviteRequest(settings.userbots_chat_invite))
+        await self.join_userbots_chat(settings)
+
+        if not settings.chatlist_invite:
+            logging.warning('Chatlist invite is not set in Settings')
+            return
 
         check: ChatlistInvite = await self.client(CheckChatlistInviteRequest(slug=settings.chatlist_invite))
         channels = [channel for channel in check.chats if channel.left]
