@@ -39,6 +39,10 @@ from bot.conversions import (
 )
 
 
+class SessionUnauthorized(Exception):
+    pass
+
+
 class App:
     def __init__(self, session: models.UserBotSession):
         self.session = session
@@ -61,8 +65,17 @@ class App:
         # first database access should be under sync_to_async to close old connections
         settings = await database_sync_to_async(models.Settings.objects.get)()
 
+        # Not client.start(): on a revoked session it would request a login code (and wait for input)
+        # on every container restart. Logging in again is done with `manage.py init` (QR code).
         # noinspection PyUnresolvedReferences
-        await self.client.start(self.userbot.phone_number)
+        await self.client.connect()
+        if not await self.client.is_user_authorized():
+            # noinspection PyUnresolvedReferences
+            await self.client.disconnect()
+            raise SessionUnauthorized(
+                f'Session {self.session.id} of {self.userbot.phone_number} is not authorized, '
+                f'log in again with `manage.py init`'
+            )
         await self.update_entities()
         await self.init_client_info()
 

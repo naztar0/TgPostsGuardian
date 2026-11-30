@@ -14,3 +14,5 @@ class Command(BaseCommand):
             handlers.main(session_id)
         except (errors.BadRequestError, errors.UnauthorizedError) as e:
             logging.error(f'{session_id} {e}')
+        except handlers.SessionUnauthorized as e:
+            logging.error(e)

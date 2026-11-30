@@ -21,17 +21,25 @@ async def handle(**options):
         try:
             await login.init_instances(
                 userbot_config,
-                options['skip_codes'],
+                options['skip_login'],
                 options['remove_skipped']
             )
-        except login.SkipCode:
-            logging.warning('Code skipped')
+        except login.SkipLogin:
+            logging.warning('Login skipped')
+        except login.PhoneMismatch as e:
+            logging.error(e)
 
 
 class Command(BaseCommand):
     def add_arguments(self, parser):
-        parser.add_argument('--skip-codes', action='store_true')
-        parser.add_argument('--remove-skipped', action='store_true')
+        parser.add_argument(
+            '--skip-login', '--skip-codes', dest='skip_login', action='store_true',
+            help='Do not show QR codes; skip accounts that are not logged in yet',
+        )
+        parser.add_argument(
+            '--remove-skipped', action='store_true',
+            help='Delete the userbot of every skipped account',
+        )
 
     def handle(self, *args, **options):
         asyncio.run(handle(**options))

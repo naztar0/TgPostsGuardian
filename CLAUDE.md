@@ -15,11 +15,11 @@ Everything runs inside Docker. The main container is `tpg-app`.
 docker compose -f docker-compose.base.dev.yml up -d --build
 docker exec -it tpg-app sh setup.sh                    # gencompose + makemessages + compilemessages + collectstatic
 docker exec -it tpg-app uv run manage.py migrate
-docker exec -it tpg-app uv run manage.py init          # interactive: log in every active UserBotConfig, enter codes
+docker exec -it tpg-app uv run manage.py init          # interactive: shows a QR code for each active UserBotConfig
 docker compose -f docker-compose.gen.dev.yml up -d --build   # starts one container per userbot session
 
 # Clean up sessions whose login was skipped
-docker exec -it tpg-app uv run manage.py init --skip-codes --remove-skipped
+docker exec -it tpg-app uv run manage.py init --skip-login --remove-skipped
 
 # Run one session's worker loop directly
 SESSION_ID=<id> uv run manage.py start
@@ -33,9 +33,9 @@ There is no test suite (`bot/tests.py` is empty), and no linter or formatter is 
 
 ### One process per Telegram session
 - `UserBotConfig` is what an admin enters: phone number, 2FA password, `worker_instances`, `is_active`. `UserBot` is the resolved Telegram account. `UserBotSession` stores a Telethon `StringSession` in `authorization` plus a `mode` (`SessionMode.LISTENER` or `WORKER`, from `bot/types.py`).
-- `manage.py init` → `bot/login.py:init_instances`. The first session of each account is the **LISTENER**, logged in with an SMS/app code. Each extra **WORKER** session is logged in without a code: it exports a QR login token, and the listener client accepts it (`AcceptLoginTokenRequest`).
+- `manage.py init` → `bot/login.py:init_instances`. No login codes are used anywhere. The first session of each account is the **LISTENER**: if it isn't authorized, `qr_login` prints a QR code in the terminal (segno) to scan from the Telegram app (Settings → Devices → Link Desktop Device), regenerating it when it expires; the scanned account's phone must match the config or it is logged out again (`PhoneMismatch`). The 2FA password comes from the config, or is prompted for. Each extra **WORKER** session exports a login token that the listener client accepts (`AcceptLoginTokenRequest`). Login clients need `receive_updates=True`, because completion arrives as `UpdateLoginToken`.
 - `manage.py gencompose` (also run by `setup.sh`) reads `x-bot-base` from `docker-compose.base*.yml`. It writes `docker-compose.gen*.yml` (the base `services`, `networks` and `volumes`, plus one service per session of each active config (`<session_id>_<phone>`, env `SESSION_ID`)). The `docker-compose.gen*.yml` files are generated, so edit the base files instead.
-- `manage.py start` → `bot/handlers/main.py` → `bot/handlers/app.py:App`. `SESSION_ID` is read at **module import** in `start.py`, so importing that module without the variable fails.
+- `manage.py start` → `bot/handlers/main.py` → `bot/handlers/app.py:App`. `SESSION_ID` is read at **module import** in `start.py`, so importing that module without the variable fails. `App` never calls `client.start()` (it would request a login code): an unauthorized session raises `SessionUnauthorized`, which `start` logs and exits on; the fix is re-running `init`.
 
 ### `App` (bot/handlers/app.py), where nearly all the logic lives
 - **LISTENER** mode sets up the account and refreshes channels, then waits for incoming messages:
